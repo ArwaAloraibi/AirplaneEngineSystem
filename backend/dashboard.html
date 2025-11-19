@@ -286,9 +286,9 @@
 <body>
     <div class="container">
         <header>
-            <h1>✈️ Engine Digital Twin</h1>
+            <h1> ⚙️ Engine Digital Twin</h1>
             <p>Real-time Analytics Dashboard</p>
-                <div style="margin-top:10px;">
+                <div style="margin-top:10px; display:none;">
                     <label for="engineSelect" style="color: #fff; font-size:0.95rem; margin-right:8px;">Engine:</label>
                     <select id="engineSelect" style="padding:6px 8px; border-radius:6px; border: none;"> 
                         <option value="">(auto)</option>
@@ -317,9 +317,9 @@
                 <div class="value" id="systemStatus">NORMAL</div>
             </div>
             <div class="status-card" id="failureRateCard" style="border-left-color:#8e44ad;">
-                <h3>Failure Rate </h3>
-                <div class="value"><span id="failureRatePercent">—</span><span class="unit">%</span></div>
-                <div style="font-size:0.75rem; color:#666; margin-top:6px;"></div>
+                <h3 id="truthTitle">Fleet Risk</h3>
+                <div class="value"><span id="failureRatePercent">0</span><span class="unit">%</span></div>
+                <div style="font-size:0.75rem; color:#666; margin-top:6px;" id="failureExplainer"></div>
             </div>
             <div class="status-card" id="rulCard">
                 <h3>Remaining Useful Life</h3>
@@ -455,17 +455,20 @@
         }
 
         // Update UI
-        function updateUI(data) {
+    let LAST = { rul: 0 };
+    function updateUI(data) {
             // Current values
-            document.getElementById('currentPressure').textContent = data.pressure !== undefined && data.pressure !== null ? Math.round(data.pressure) : '—';
-            document.getElementById('currentTemp').textContent = (data.temp !== undefined && data.temp !== null) ? Math.round(data.temp) : '—';
-            document.getElementById('healthScore').textContent = (data.health_score !== undefined && data.health_score !== null) ? Math.round(data.health_score) : '—';
+            // Always show a numeric fallback (0) instead of dash
+            document.getElementById('currentPressure').textContent = (typeof data.pressure === 'number' && !Number.isNaN(data.pressure)) ? Math.round(data.pressure) : '0';
+            document.getElementById('currentTemp').textContent = (typeof data.temp === 'number' && !Number.isNaN(data.temp)) ? Math.round(data.temp) : '0';
+            document.getElementById('healthScore').textContent = (typeof data.health_score === 'number' && !Number.isNaN(data.health_score)) ? Math.round(data.health_score) : '0';
 
             // Health score fill
             const healthFill = document.getElementById('healthFill');
             const healthCard = document.getElementById('healthCard');
-            healthFill.style.width = (data.health_score || 0) + '%';
-            healthFill.textContent = (data.health_score !== undefined && data.health_score !== null) ? Math.round(data.health_score) + '%' : '0%';
+            const hs = (typeof data.health_score === 'number' && !Number.isNaN(data.health_score)) ? data.health_score : 0;
+            healthFill.style.width = hs + '%';
+            healthFill.textContent = Math.round(hs) + '%';
 
             if (data.health_score >= 70) {
                 healthFill.className = 'health-score-fill good';
@@ -481,13 +484,19 @@
             // Status
             const statusCard = document.getElementById('statusCard');
             const systemStatus = document.getElementById('systemStatus');
-            systemStatus.textContent = data.status.toUpperCase();
-            statusCard.className = `status-card ${data.status}`;
+            const st = (data.status && typeof data.status === 'string') ? data.status : 'normal';
+            systemStatus.textContent = st.toUpperCase();
+            statusCard.className = `status-card ${st}`;
 
             // RUL
             const rulEl = document.getElementById('rulValue');
             if (rulEl) {
-                rulEl.textContent = (typeof data.rul !== 'undefined' && data.rul !== null) ? data.rul : '—';
+                // Only update if RUL present; otherwise keep last known
+                if (Object.prototype.hasOwnProperty.call(data, 'rul') || Object.prototype.hasOwnProperty.call(data, 'rul_current')) {
+                    const rv = (typeof data.rul === 'number') ? data.rul : (typeof data.rul_current === 'number' ? data.rul_current : LAST.rul);
+                    LAST.rul = (typeof rv === 'number' && !Number.isNaN(rv)) ? rv : LAST.rul;
+                }
+                rulEl.textContent = (typeof LAST.rul === 'number' && !Number.isNaN(LAST.rul)) ? LAST.rul : 0;
             }
 
             // Anomalies
@@ -497,16 +506,17 @@
         // Fetch analytics
     async function fetchAnalytics(engineId) {
             try {
-        let url = 'http://localhost:8000/engine/analytics';
-        if (engineId) url = `http://localhost:8000/engine/analytics/${engineId}`;
+    const base = window.location.origin;
+    let url = base + '/engine/analytics';
+    if (engineId) url = base + `/engine/analytics/${engineId}`;
         const response = await fetch(url);
         const data = await response.json();
 
                 const stats = data.statistics;
-                document.getElementById('pressureMin').textContent = (stats.pressure && stats.pressure.min !== undefined) ? Math.round(stats.pressure.min) : '—';
-                document.getElementById('pressureMax').textContent = (stats.pressure && stats.pressure.max !== undefined) ? Math.round(stats.pressure.max) : '—';
-                document.getElementById('tempMin').textContent = (stats.temp && stats.temp.min !== undefined) ? Math.round(stats.temp.min) : '—';
-                document.getElementById('tempMax').textContent = (stats.temp && stats.temp.max !== undefined) ? Math.round(stats.temp.max) : '—';
+                document.getElementById('pressureMin').textContent = (stats.pressure && typeof stats.pressure.min === 'number') ? Math.round(stats.pressure.min) : '0';
+                document.getElementById('pressureMax').textContent = (stats.pressure && typeof stats.pressure.max === 'number') ? Math.round(stats.pressure.max) : '0';
+                document.getElementById('tempMin').textContent = (stats.temp && typeof stats.temp.min === 'number') ? Math.round(stats.temp.min) : '0';
+                document.getElementById('tempMax').textContent = (stats.temp && typeof stats.temp.max === 'number') ? Math.round(stats.temp.max) : '0';
 
                 updateCharts(data.history || []);
                 updateUI({
@@ -538,23 +548,31 @@
                 // Update prominent failure rate card
                 try {
                     const fracEl = document.getElementById('failureRatePercent');
-                    if (fracEl && data.truth) {
+                    const explEl = document.getElementById('failureExplainer');
+                    const titleEl = document.getElementById('truthTitle');
+                    if (fracEl && data.truth && data.truth.available) {
                         const t = data.truth;
-                        if (t.available && t.failure_rate !== null && typeof t.failure_rate !== 'undefined') {
+                        const card = document.getElementById('failureRateCard');
+                        if (t.type === 'rul') {
+                            // Show at-risk rate based on RUL threshold
+                            // Renamed per user request: show 'Failure Rate' instead of 'RUL At-Risk Rate'
+                            titleEl.textContent = 'Failure Rate';
+                            fracEl.textContent = Number(t.at_risk_rate).toFixed(1);
+                            explEl.textContent = `${t.at_risk_count} engines (RUL ≤ ${t.at_risk_threshold}) of ${t.total} → ${(t.at_risk_rate).toFixed(1)}% | mean RUL ${Math.round(t.mean_rul)}`;
+                            if (t.at_risk_rate >= 50) card.className = 'status-card critical';
+                            else if (t.at_risk_rate >= 20) card.className = 'status-card warning';
+                            else card.className = 'status-card normal';
+                        } else if (typeof t.failure_rate === 'number') {
+                            titleEl.textContent = 'Failure Rate';
                             fracEl.textContent = Number(t.failure_rate).toFixed(1);
-                            // change color based on threshold
-                            const card = document.getElementById('failureRateCard');
-                            if (t.failure_rate >= 50) {
-                                card.className = 'status-card critical';
-                            } else if (t.failure_rate >= 20) {
-                                card.className = 'status-card warning';
-                            } else {
-                                card.className = 'status-card normal';
-                            }
-                        } else if (t.available === false) {
-                            fracEl.textContent = '—';
+                            explEl.textContent = `${t.failed} failed of ${t.total} engines → ${(t.failure_rate).toFixed(1)}%`;
+                            if (t.failure_rate >= 50) card.className = 'status-card critical';
+                            else if (t.failure_rate >= 20) card.className = 'status-card warning';
+                            else card.className = 'status-card normal';
                         } else {
-                            fracEl.textContent = '—';
+                            fracEl.textContent = '0';
+                            explEl.textContent = 'Truth format not recognized.';
+                            card.className = 'status-card normal';
                         }
                     }
                 } catch (err) {
@@ -565,39 +583,7 @@
             }
         }
 
-        // Load list of engines into selector
-        async function loadEngineList() {
-            try {
-                const res = await fetch('http://localhost:8000/engine/list');
-                const json = await res.json();
-                const sel = document.getElementById('engineSelect');
-                sel.innerHTML = '<option value="">(auto)</option>' + (json.engines || []).map(id => `<option value="${id}">${id}</option>`).join('');
-
-                // select auto by default; if history[0] exists, set that
-                if (!sel.value) {
-                    try {
-                        const a = await fetch('http://localhost:8000/engine/analytics');
-                        const d = await a.json();
-                        if (d.history && d.history.length > 0 && d.history[0].id) {
-                            // set selected to currently active engine
-                            const active = d.history[0].id;
-                            if ([...sel.options].some(o => o.value == active)) sel.value = active;
-                        }
-                    } catch (e) {}
-                }
-
-                sel.onchange = () => {
-                    const v = sel.value;
-                    if (v) {
-                        fetchAnalytics(v);
-                    } else {
-                        fetchAnalytics();
-                    }
-                };
-            } catch (e) {
-                console.warn('Could not load engine list', e);
-            }
-        }
+        // No engine selection: always show analytics for the active engine (auto)
 
         // Update anomalies list
         function updateAnomalies(anomalies) {
@@ -620,7 +606,8 @@
         // WebSocket connection
         let ws;
         function connectWebSocket() {
-            ws = new WebSocket('ws://localhost:8000/ws/engine');
+            const wsBase = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
+            ws = new WebSocket(wsBase + '/ws/engine');
 
             ws.onopen = () => {
                 console.log('Connected to backend');
@@ -628,11 +615,9 @@
                 document.getElementById('statusDot').className = 'status-dot connected';
                 document.getElementById('connectionText').textContent = 'Connected';
                 
-                // Initial fetch & load engines
-                loadEngineList();
-                const selVal = document.getElementById('engineSelect').value;
-                fetchAnalytics(selVal);
-                setInterval(() => fetchAnalytics(document.getElementById('engineSelect').value), 2000);
+                // Initial fetch for active engine (auto) and periodic refresh
+                fetchAnalytics();
+                setInterval(() => fetchAnalytics(), 2000);
             };
 
             ws.onmessage = (event) => {
